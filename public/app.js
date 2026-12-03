@@ -175,8 +175,15 @@
       send({ type: 'join', code: c, name: n, token });
     };
     document.getElementById('join').onclick = join;
-    codeEl.onkeydown = (e) => e.key === 'Enter' && join();
-    nameEl.onkeydown = (e) => e.key === 'Enter' && (codeEl.value.trim() ? join() : document.getElementById('create').click());
+    // Block-bodied handlers: an on* handler that returns false cancels the key press.
+    codeEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') join();
+    });
+    nameEl.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      if (codeEl.value.trim()) join();
+      else document.getElementById('create').click();
+    });
     (myName ? codeEl : nameEl).focus();
   }
 
