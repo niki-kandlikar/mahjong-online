@@ -23,7 +23,11 @@ Rooms are kept in memory, so restarting the server ends any games in progress.
 ## Features
 
 - Rooms with 5-letter codes and invite links. Extra visitors join as spectators.
-- Bots to fill seats. They pick discards by shanten (tiles away from ready) and claim melds that bring them closer to a win.
+- Bots to fill seats, each set to Easy, Medium or Hard in the lobby:
+  - **Easy** makes random discards about 40% of the time, often skips useful claims, and sometimes misses a win on a discard.
+  - **Medium** discards whatever keeps it fewest tiles from a winning hand (shanten) and claims melds that bring it closer.
+  - **Hard** also counts how many useful tiles are still unseen, chases bigger hands (flushes, dragon and wind pungs), stays concealed early, and plays safe tiles when an opponent looks close to winning.
+  - Bot speed is a room setting: Quick (about 1 s per move), Relaxed (1.5 s, default) or Slow (2.5 s).
 - Server-authoritative game: clients only see their own hand.
 - Full turn flow: draw, discard, chow (from the player on your left only), pung, exposed, concealed and added kongs with replacement draws, win on discard or self-draw. Claim priority: win > pung/kong > chow, and when two players can win, the next in turn order takes it.
 - Flowers and seasons are set aside automatically and replaced.
@@ -58,3 +62,4 @@ Not implemented: robbing a kong, and the 14-tile dead wall (play continues until
 - `game.js`: tiles, wall, win detection, fan scoring, bot heuristics
 - `public/`: the browser client (plain HTML/CSS/JS, no build step)
 - `test/sim.js`: runs bot-only matches and checks invariants (`npm test`)
+- `test/levels.js`: pits bot levels against each other, e.g. `node test/levels.js 100 medium hard`

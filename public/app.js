@@ -6,6 +6,8 @@
   const BON = { h1: '梅', h2: '蘭', h3: '菊', h4: '竹', h5: '春', h6: '夏', h7: '秋', h8: '冬' };
   const WIND_CH = ['東', '南', '西', '北'];
   const WIND_EN = ['East', 'South', 'West', 'North'];
+  const LEVELS = [['easy', 'Easy bot'], ['medium', 'Medium bot'], ['hard', 'Hard bot']];
+  const LEVEL_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
   const NAMES = {
     E: 'East Wind', S: 'South Wind', W: 'West Wind', N: 'North Wind', C: 'Red Dragon', F: 'Green Dragon', P: 'White Dragon',
     h1: 'Plum (flower 1)', h2: 'Orchid (flower 2)', h3: 'Chrysanthemum (flower 3)', h4: 'Bamboo (flower 4)',
@@ -264,6 +266,7 @@
           <div class="seat-n">Seat ${i + 1}</div>
           <div class="seat-name">${x.isBot ? '🤖 ' : ''}${esc(x.name)}${i === S.mySeat ? ' <span class="you">you</span>' : ''}</div>
           ${!x.connected ? '<div class="off">offline</div>' : ''}
+          ${x.isBot ? botLevelHTML(x, i, host) : ''}
           ${host && i !== S.mySeat ? `<button class="small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ''}
           ${i === S.mySeat ? '<button class="small ghost" data-act="stand">Stand up</button>' : ''}
         </div>`;
@@ -275,6 +278,10 @@
         ${host ? '<button class="small ghost" data-act="addBot">Add bot</button>' : ''}
       </div>`;
     };
+    const botLevelHTML = (x, i, canEdit) =>
+      canEdit
+        ? `<select class="level-pick" data-botlevel="${i}">${LEVELS.map(([v, l]) => `<option value="${v}" ${x.level === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`
+        : `<span class="level-tag">${LEVEL_NAME[x.level] || 'Medium'}</span>`;
     const sel = (key, opts, label) => `<label>${label}<select data-setting="${key}" ${host ? '' : 'disabled'}>${opts
       .map(([v, l]) => `<option value="${v}" ${st[key] === v ? 'selected' : ''}>${l}</option>`)
       .join('')}</select></label>`;
@@ -288,6 +295,7 @@
         ${sel('minFan', [[0, 'No minimum'], [1, '1 fan'], [3, '3 fan (HK standard)']], 'Minimum fan to win')}
         ${sel('turnSeconds', [[15, '15 s'], [30, '30 s'], [60, '60 s'], [120, '2 min']], 'Turn timer')}
         ${sel('claimSeconds', [[5, '5 s'], [10, '10 s'], [20, '20 s']], 'Claim window')}
+        ${sel('botSpeed', [[1, 'Quick (about 1 s per move)'], [1.5, 'Relaxed (about 1.5 s)'], [2.5, 'Slow (about 2.5 s)']], 'Bot speed')}
       </div>
       ${host
         ? `<button class="primary big" data-act="start" ${full ? '' : 'disabled'}>${full ? 'Start match' : 'Waiting for 4 players — add bots to fill seats'}</button>`
@@ -324,6 +332,7 @@
     return `<div class="plate ${g.phase === 'discard' && g.turn === s ? 'active' : ''}">
       <span class="wind" title="${WIND_EN[p.seatWind]} seat">${WIND_CH[p.seatWind]}</span>
       <span class="pname">${x.isBot ? '🤖 ' : ''}${esc(x.name)}${s === S.mySeat ? ' <span class="you">you</span>' : ''}</span>
+      ${x.isBot ? `<span class="level-tag">${LEVEL_NAME[x.level] || 'Medium'}</span>` : ''}
       ${s === g.dealer ? '<span class="badge" title="Dealer">莊</span>' : ''}
       ${!x.connected && !x.isBot ? '<span class="off">offline · auto</span>' : ''}
       <span class="score ${x.score > 0 ? 'pos' : x.score < 0 ? 'neg' : ''}">${x.score}</span>
@@ -527,6 +536,8 @@
     return el && el.dataset.t;
   }
   function onMainChange(e) {
+    const lv = e.target.closest('[data-botlevel]');
+    if (lv) return send({ type: 'botLevel', seat: Number(lv.dataset.botlevel), level: lv.value });
     const el = e.target.closest('[data-setting]');
     if (el) send({ type: 'settings', settings: { [el.dataset.setting]: Number(el.value) } });
   }

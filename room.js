@@ -13,8 +13,8 @@ class Room {
     this.names = new Map(); // token -> display name
     this.hostToken = null;
     this.status = 'lobby'; // lobby | playing | finished
-    this.settings = { minFan: 0, rounds: 1, turnSeconds: 30, claimSeconds: 10 };
-    this.botDelay = 800;
+    this.settings = { minFan: 0, rounds: 1, turnSeconds: 30, claimSeconds: 10, botSpeed: 1.5 };
+    this.botDelay = null; // ms override (tests); null = use settings.botSpeed
     this.match = null;
     this.g = null;
     this.timers = [];
@@ -121,7 +121,14 @@ class Room {
       case 'addBot':
         if (lobby && host) {
           const e = this.seats.findIndex((x) => !x);
-          if (e >= 0) this.seats[e] = { token: `bot-${e}-${Math.random()}`, name: BOT_NAMES[e], isBot: true, connected: true, score: 0 };
+          const level = G.BOT_LEVELS.includes(msg.level) ? msg.level : 'medium';
+          if (e >= 0) this.seats[e] = { token: `bot-${e}-${Math.random()}`, name: BOT_NAMES[e], isBot: true, level, connected: true, score: 0 };
+        }
+        break;
+      case 'botLevel':
+        if (lobby && host) {
+          const b = this.seats[Number(msg.seat)];
+          if (b && b.isBot && G.BOT_LEVELS.includes(msg.level)) b.level = msg.level;
         }
         break;
       case 'kick':
@@ -173,6 +180,7 @@ class Room {
     cur.rounds = pick(st.rounds, [1, 2, 4], cur.rounds);
     cur.turnSeconds = pick(st.turnSeconds, [15, 30, 60, 120], cur.turnSeconds);
     cur.claimSeconds = pick(st.claimSeconds, [5, 10, 20], cur.claimSeconds);
+    cur.botSpeed = pick(st.botSpeed, [1, 1.5, 2.5], cur.botSpeed);
   }
 
   toLobby() {
@@ -536,8 +544,12 @@ class Room {
     this.broadcast();
   }
 
+  delay() {
+    return this.botDelay != null ? this.botDelay : this.settings.botSpeed * 1000;
+  }
+
   jitter() {
-    return this.botDelay * (0.7 + Math.random() * 0.6);
+    return this.delay() * (0.75 + Math.random() * 0.5);
   }
 
   schedule() {
@@ -547,7 +559,7 @@ class Room {
     if (g.phase === 'discard') {
       const s = g.turn;
       if (this.seats[s].isBot) this.later(ver, this.jitter(), () => this.botTurn(s));
-      else if (!this.seats[s].connected) this.later(ver, Math.max(this.botDelay, 1) * 2, () => this.botTurn(s));
+      else if (!this.seats[s].connected) this.later(ver, Math.max(this.delay(), 1) * 2, () => this.botTurn(s));
       else {
         const ms = this.settings.turnSeconds * 1000;
         g.deadline = Date.now() + ms;
@@ -566,7 +578,7 @@ class Room {
     } else if (g.phase === 'ended' && this.status === 'playing') {
       const ms = 45000;
       g.deadline = Date.now() + ms;
-      this.later(ver, Math.max(this.botDelay, 1), () => this.checkReady());
+      this.later(ver, Math.max(this.delay(), 1), () => this.checkReady());
       this.later(ver, ms, () => this.startHand());
     }
   }
@@ -576,7 +588,7 @@ class Room {
     const g = this.g;
     if (!g) return;
     // Short grace period so a page refresh doesn't hand the turn to the bot.
-    const grace = Math.max(this.botDelay, 1) * 4;
+    const grace = Math.max(this.delay(), 1) * 4;
     const stillGone = () => this.seats[s] && !this.seats[s].connected;
     if (g.phase === 'discard' && g.turn === s) this.later(g.ver, grace, () => stillGone() && this.botTurn(s));
     else if (g.phase === 'claim' && g.claimOpts[s] && !g.claims[s]) this.later(g.ver, grace, () => stillGone() && this.botClaim(s));
@@ -589,25 +601,56 @@ class Room {
     const opts = this.turnOptions(s);
     if (opts.tsumo) return this.doTsumo(s);
     if (opts.kongs.length && this.seats[s].isBot) return this.doKong(s, opts.kongs[0].tile);
-    const d = G.bestDiscard(g.hands[s], g.melds[s].length);
-    this.doDiscard(s, d.tile);
+    const threats = [0, 1, 2, 3].filter((o) => o !== s && (g.melds[o].length >= 3 || (g.wall.length < 24 && g.melds[o].length >= 2)));
+    const tile = G.chooseDiscard(g.hands[s], g.melds[s].length, {
+      level: this.levelOf(s),
+      visible: this.visibleTo(s),
+      defend: threats.length > 0 || g.wall.length < 16,
+      threatDiscards: threats.map((o) => new Set(g.discards[o].map((t) => G.IDX[t]))),
+      melds: g.melds[s],
+      valueHonors: this.valueHonors(s),
+    });
+    this.doDiscard(s, tile);
+  }
+
+  // Honours whose pung scores for seat s: dragons, seat wind, prevailing wind.
+  valueHonors(s) {
+    return [31, 32, 33, 27 + this.seatWind(s), 27 + this.g.roundWind];
+  }
+
+  levelOf(s) {
+    const x = this.seats[s];
+    return x && x.isBot && x.level ? x.level : 'medium';
+  }
+
+  // Counts of every tile seat s can see: own hand, all discards, all exposed melds.
+  visibleTo(s) {
+    const g = this.g;
+    const v = G.counts(g.hands[s]);
+    for (let o = 0; o < 4; o++) {
+      for (const t of g.discards[o]) v[G.IDX[t]]++;
+      for (const m of g.melds[o]) if (!m.concealed || o === s) for (const t of m.tiles) v[G.IDX[t]]++;
+    }
+    return v;
   }
 
   botClaim(s) {
     const g = this.g;
     const o = g.claimOpts[s];
     if (g.phase !== 'claim' || !o || g.claims[s]) return;
-    if (o.win) return this.respondClaim(s, 'win');
-    if (!this.seats[s].isBot) return this.respondClaim(s, 'pass');
+    const isBot = this.seats[s].isBot;
+    const level = this.levelOf(s);
     const hand = g.hands[s];
     const mc = g.melds[s].length;
     const t = o.tile;
-    if (o.kong && G.claimHelps(hand, mc, [t, t, t], true)) return this.respondClaim(s, 'kong');
-    if (o.pung && G.claimHelps(hand, mc, [t, t])) return this.respondClaim(s, 'pung');
+    if (o.win && (!isBot || G.wantsClaim(hand, mc, 'win', null, level))) return this.respondClaim(s, 'win');
+    if (!isBot) return this.respondClaim(s, 'pass');
+    if (o.kong && G.wantsClaim(hand, mc, 'kong', [t, t, t], level)) return this.respondClaim(s, 'kong');
+    if (o.pung && G.wantsClaim(hand, mc, 'pung', [t, t], level, this.valueHonors(s))) return this.respondClaim(s, 'pung');
     for (const ch of o.chows || []) {
       const rest = ch.slice();
       rest.splice(rest.indexOf(t), 1);
-      if (G.claimHelps(hand, mc, rest)) return this.respondClaim(s, 'chow', ch);
+      if (G.wantsClaim(hand, mc, 'chow', rest, level)) return this.respondClaim(s, 'chow', ch);
     }
     this.respondClaim(s, 'pass');
   }
@@ -638,7 +681,7 @@ class Room {
       settings: this.settings,
       isHost: token === this.hostToken,
       mySeat: me,
-      seats: this.seats.map((x) => x && { name: x.name, isBot: x.isBot, connected: x.connected, score: x.score }),
+      seats: this.seats.map((x) => x && { name: x.name, isBot: x.isBot, level: x.isBot ? x.level || 'medium' : null, connected: x.connected, score: x.score }),
       spectators: [...tokens].filter((t) => this.seatOf(t) < 0).length,
       log: this.log.slice(-60),
       chat: this.chat.slice(-60),

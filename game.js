@@ -290,7 +290,120 @@ function claimHelps(hand, meldCount, used, isKong) {
   return d && d.s < now;
 }
 
+// ---------------------------------------------------------------- bot levels
+const BOT_LEVELS = ['easy', 'medium', 'hard'];
+
+// Number of tiles that would lower shanten if drawn, weighted by how many copies are still unseen.
+function ukeire(c, meldCount, base, visible) {
+  let total = 0;
+  for (let j = 0; j < 34; j++) {
+    const left = 4 - visible[j];
+    if (left <= 0) continue;
+    let near = c[j] > 0;
+    if (!near && j < 27) {
+      const n = j % 9;
+      for (let d = -2; d <= 2 && !near; d++) if (d && n + d >= 0 && n + d <= 8 && c[j + d] > 0) near = true;
+    }
+    if (!near) continue;
+    c[j]++;
+    if (shanten(c, meldCount) < base) total += left;
+    c[j]--;
+  }
+  return total;
+}
+
+// How unlikely a tile is to hand an opponent the win (higher = safer).
+function safety(i, ctx) {
+  let v = ctx.visible[i];
+  if (i >= 27) v += 1;
+  else if (i % 9 === 0 || i % 9 === 8) v += 0.5;
+  // Tiles every threatening opponent has already thrown away are the safest.
+  if (ctx.threatDiscards && ctx.threatDiscards.length && ctx.threatDiscards.every((set) => set.has(i))) v += 4;
+  return v;
+}
+
+// Suit (0-2) worth chasing a flush in, or -1. Counts hand + melds; honours fit any flush.
+function flushSuit(c, melds) {
+  const per = [0, 0, 0];
+  let honors = 0;
+  for (let i = 0; i < 34; i++) {
+    if (i < 27) per[Math.floor(i / 9)] += c[i];
+    else honors += c[i];
+  }
+  for (const m of melds || []) {
+    const i = IDX[m.tiles[0]];
+    if (i < 27) per[Math.floor(i / 9)] += 3;
+    else honors += 3;
+  }
+  // A suit meld elsewhere rules out a flush.
+  const meldSuits = new Set((melds || []).map((m) => IDX[m.tiles[0]]).filter((i) => i < 27).map((i) => Math.floor(i / 9)));
+  if (meldSuits.size > 1) return -1;
+  const best = per.indexOf(Math.max(...per));
+  if (meldSuits.size === 1 && !meldSuits.has(best)) return -1;
+  return per[best] + honors >= 10 ? best : -1;
+}
+
+/**
+ * Pick a discard for a bot.
+ * ctx = { level, visible (counts of every tile this bot can see), defend (an opponent looks close),
+ *         threatDiscards (Sets of tile indices discarded by each threatening opponent),
+ *         melds, valueHonors (indices of honours that score as a pung: dragons, seat & round wind) }
+ */
+function chooseDiscard(hand, meldCount, ctx) {
+  const level = ctx.level || 'medium';
+  if (level === 'easy' && Math.random() < 0.4) return hand[Math.floor(Math.random() * hand.length)];
+  if (level !== 'hard') return bestDiscard(hand, meldCount).tile;
+
+  const c = counts(hand);
+  const cands = [];
+  for (let i = 0; i < 34; i++) {
+    if (!c[i]) continue;
+    c[i]--;
+    cands.push({ i, s: shanten(c, meldCount) });
+    c[i]++;
+  }
+  const minS = Math.min(...cands.map((x) => x.s));
+  // Far from winning while someone else is close: fold and throw the safest tiles.
+  if (ctx.defend && minS >= 2) {
+    cands.sort((a, b) => safety(b.i, ctx) - safety(a.i, ctx) || a.s - b.s);
+    return KINDS[cands[0].i];
+  }
+  const flush = flushSuit(c, ctx.melds);
+  const value = new Set(ctx.valueHonors || []);
+  let best = null;
+  for (const x of cands) {
+    const offSuit = flush >= 0 && x.i < 27 && Math.floor(x.i / 9) !== flush;
+    // Allow going one step backwards only to dump an off-suit tile while chasing a flush.
+    if (x.s > minS + (offSuit && minS >= 1 ? 1 : 0)) continue;
+    c[x.i]--;
+    const u = ukeire(c, meldCount, x.s, ctx.visible);
+    let keep = keepValue(c, x.i);
+    c[x.i]++;
+    if (value.has(x.i) && c[x.i] >= 2) keep += 6; // a pair/pung of a scoring honour
+    let score = u * 10 - keep * 3 - (x.s - minS) * 60;
+    if (offSuit) score += 45;
+    if (ctx.defend) score += safety(x.i, ctx) * 4;
+    if (!best || score > best.score) best = { score, i: x.i };
+  }
+  return KINDS[best.i];
+}
+
+// Should a bot claim this discard? kind = 'win' | 'kong' | 'pung' | 'chow'
+function wantsClaim(hand, meldCount, kind, used, level, valueHonors) {
+  if (kind === 'win') return level !== 'easy' || Math.random() < 0.75;
+  if (level === 'hard' && kind === 'pung' && (valueHonors || []).includes(IDX[used[0]])) return true;
+  const helps = claimHelps(hand, meldCount, used, kind === 'kong');
+  if (!helps) return false;
+  if (level === 'easy') return Math.random() < 0.4;
+  if (level === 'hard' && kind === 'chow') {
+    // Hard bots stay concealed early (worth a fan) and only chow once they are close.
+    return shanten(counts(hand), meldCount) <= 2;
+  }
+  return true;
+}
+
 module.exports = {
+  BOT_LEVELS, chooseDiscard, wantsClaim,
   KINDS, IDX, HONORS, BONUS, FAN_POINTS, MAX_FAN,
   isBonus, isTile, sortTiles, buildWall, counts, hasTiles, removeTiles,
   chowOptions, scoreHand, shanten, bestDiscard, claimHelps,

@@ -121,6 +121,8 @@ aside { background: rgba(0,0,0,.28); border-left: 1px solid rgba(255,255,255,.08
 .seat-card { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); border-radius: 12px; padding: 14px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .seat-card.empty { border-style: dashed; background: transparent; }
 .seat-n { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+.level-pick { width: auto; padding: 4px 8px; font-size: 12px; }
+.level-tag { font-size: 11px; background: rgba(255,255,255,.14); border-radius: 4px; padding: 0 5px; color: var(--ink); }
 .seat-name { font-size: 16px; font-weight: 600; word-break: break-word; }
 .settings { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; }
 .settings label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
