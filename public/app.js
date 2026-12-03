@@ -73,12 +73,18 @@
         render();
       } else if (m.type === 'error') {
         if (m.code === 'noroom') {
+          const failedRoom = roomCode;
           roomCode = '';
           S = null;
           history.replaceState(null, '', '/');
           homeError = m.message;
-          mode = null;
-          render();
+          if (mode === 'home') {
+            const codeEl = document.getElementById('code');
+            if (codeEl.value.trim().toUpperCase() === failedRoom) codeEl.value = '';
+            app.querySelector('.err').textContent = homeError;
+          } else {
+            render();
+          }
         } else toast(m.message);
       }
     };
