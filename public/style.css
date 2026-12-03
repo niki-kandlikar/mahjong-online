@@ -101,7 +101,9 @@ select option { color: #111; }
 .layout { display: grid; grid-template-columns: 1fr 290px; height: 100vh; }
 main { position: relative; overflow: auto; min-width: 0; }
 aside { background: rgba(0,0,0,.28); border-left: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; padding: 12px; gap: 8px; min-height: 0; }
-.side-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.side-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.side-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.side-btns button[hidden] { display: none; }
 .side-head b { letter-spacing: 1.5px; color: var(--gold); }
 .side-title { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 4px; }
 .log { flex: 1; overflow-y: auto; font-size: 12.5px; background: rgba(0,0,0,.18); border-radius: 8px; padding: 8px; display: flex; flex-direction: column; gap: 3px; min-height: 0; }

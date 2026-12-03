@@ -76,6 +76,11 @@ wss.on('connection', (ws) => {
       room.join(ws, token, name);
       return;
     }
+    if (msg.type === 'leave') {
+      if (ws.room) ws.room.leave(ws);
+      ws.room = null;
+      return send(ws, { type: 'left' });
+    }
     if (ws.room) ws.room.handle(ws, msg);
   });
   ws.on('close', () => ws.room && ws.room.leave(ws));

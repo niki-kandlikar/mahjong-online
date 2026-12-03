@@ -157,6 +157,9 @@ class Room {
       case 'toLobby':
         if (host && this.status === 'finished') this.toLobby();
         break;
+      case 'endMatch':
+        if (host && this.status === 'playing') return this.endMatch(this.names.get(token) || 'The host');
+        break;
       default:
         return;
     }
@@ -468,12 +471,30 @@ class Room {
       m.passes++;
       if (m.passes % 4 === 0) m.roundWind++;
     }
-    if (m.roundWind >= this.settings.rounds) {
-      m.over = true;
-      this.status = 'finished';
-      const ranking = [0, 1, 2, 3].sort((a, b) => this.seats[b].score - this.seats[a].score);
-      this.addLog(`Match over — ${this.name(ranking[0])} finishes first with ${this.seats[ranking[0]].score}`);
+    if (m.roundWind >= this.settings.rounds) this.finishMatch();
+    this.bump();
+  }
+
+  finishMatch() {
+    this.match.over = true;
+    this.status = 'finished';
+    const ranking = [0, 1, 2, 3].sort((a, b) => this.seats[b].score - this.seats[a].score);
+    this.addLog(`Match over — ${this.name(ranking[0])} finishes first with ${this.seats[ranking[0]].score}`);
+  }
+
+  // Host stops the match early; scores so far stand and a hand in progress is abandoned.
+  endMatch(byName) {
+    const g = this.g;
+    if (!g || this.status !== 'playing') return;
+    if (g.phase !== 'ended') {
+      g.phase = 'ended';
+      g.drawn = [null, null, null, null];
+      g.lastDiscard = null;
+      g.result = { type: 'stopped' };
     }
+    g.endedBy = byName;
+    this.addLog(`${byName} ended the match`);
+    this.finishMatch();
     this.bump();
   }
 
@@ -635,6 +656,7 @@ class Room {
       lastDiscard: g.lastDiscard,
       pending: g.phase === 'claim' ? g.pending.filter((p) => !g.claims[p]).length : 0,
       over: this.match.over,
+      endedBy: g.endedBy || null,
       result: g.result,
       ready: g.ready.map((r, i) => r || this.isAuto(i)),
       players: [0, 1, 2, 3].map((i) => {

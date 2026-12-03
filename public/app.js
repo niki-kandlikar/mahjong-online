@@ -71,6 +71,14 @@
         if ((ot === 'turn' || ot === 'claim') && ot !== lastOptType) ding(ot === 'turn' ? 660 : 880);
         lastOptType = ot;
         render();
+      } else if (m.type === 'left') {
+        S = null;
+        roomCode = '';
+        homeError = '';
+        selected = null;
+        history.replaceState(null, '', '/');
+        mode = null;
+        render();
       } else if (m.type === 'error') {
         if (m.code === 'noroom') {
           const failedRoom = roomCode;
@@ -195,7 +203,11 @@
         <aside id="side">
           <div class="side-head">
             <div>Room <b id="rc"></b> <span id="spec" class="muted"></span></div>
-            <button class="small" id="copy">Copy invite link</button>
+            <div class="side-btns">
+              <button class="small" id="copy">Copy invite link</button>
+              <button class="small ghost" id="endMatch" hidden>End match</button>
+              <button class="small ghost" id="leave">Leave room</button>
+            </div>
           </div>
           <div class="side-title">Game log</div>
           <div id="log" class="log"></div>
@@ -206,6 +218,13 @@
       </div>`;
     main = document.getElementById('main');
     document.getElementById('copy').onclick = copyInvite;
+    document.getElementById('endMatch').onclick = () => {
+      if (confirm('End the match for everyone? The scores so far become the final standings.')) send({ type: 'endMatch' });
+    };
+    document.getElementById('leave').onclick = () => {
+      const playing = S && S.status === 'playing' && S.mySeat >= 0;
+      if (!playing || confirm('Leave the room? A bot will play your seat until you come back.')) send({ type: 'leave' });
+    };
     document.getElementById('chatf').onsubmit = (e) => {
       e.preventDefault();
       const el = document.getElementById('chatin');
@@ -225,6 +244,7 @@
   }
   function renderSide() {
     document.getElementById('rc').textContent = S.code;
+    document.getElementById('endMatch').hidden = !(S.isHost && S.status === 'playing');
     document.getElementById('spec').textContent = S.spectators ? `· ${S.spectators} watching` : '';
     fillList('log', S.log.map((l) => `<div>${withTiles(l.text)}</div>`).join(''));
     fillList('chat', S.chat.length ? S.chat.map((c) => `<div><b>${esc(c.name)}:</b> ${esc(c.text)}</div>`).join('') : '<div class="muted">No messages yet.</div>');
@@ -405,7 +425,9 @@
   function resultHTML(g) {
     const r = g.result;
     let h = '<div class="overlay"><div class="modal">';
-    if (r.type === 'draw') {
+    if (r.type === 'stopped') {
+      h += `<h2>Match ended</h2><p class="muted">${esc(g.endedBy || 'The host')} ended the match before this hand finished. Scores from completed hands stand.</p>`;
+    } else if (r.type === 'draw') {
       h += '<h2>Draw game 流局</h2><p class="muted">The wall ran out with no winner. The dealer keeps the deal.</p>';
     } else {
       const w = r.winner;
@@ -434,12 +456,13 @@
     if (S.status === 'finished') {
       const rank = [0, 1, 2, 3].sort((a, b) => S.seats[b].score - S.seats[a].score);
       const medal = ['🥇', '🥈', '🥉', '4th'];
+      if (g.endedBy && r.type !== 'stopped') h += `<p class="muted">${esc(g.endedBy)} ended the match after this hand.</p>`;
       h += `<h3>Final standings</h3><div class="standings">${rank
         .map((i, k) => `<div><span>${medal[k]} ${esc(nm(i))}</span><b class="${S.seats[i].score > 0 ? 'pos' : S.seats[i].score < 0 ? 'neg' : ''}">${S.seats[i].score}</b></div>`)
         .join('')}</div>`;
       h += S.isHost
         ? '<div class="btns"><button class="primary" data-act="rematch">Play again</button><button class="ghost" data-act="toLobby">Back to lobby</button></div>'
-        : '<p class="muted">Waiting for the host to start a rematch…</p>';
+        : '<div class="btns"><span class="muted">Waiting for the host to start a rematch…</span><button class="ghost" data-act="leave">Leave room</button></div>';
     } else {
       const readyN = g.ready.filter(Boolean).length;
       const o = g.options;
@@ -466,6 +489,7 @@
       case 'next':
       case 'rematch':
       case 'toLobby':
+      case 'leave':
         return send({ type: a });
       case 'kong':
         return send({ type: 'kong', tile: el.dataset.tile });
