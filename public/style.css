@@ -215,3 +215,20 @@ aside { background: rgba(0,0,0,.28); border-left: 1px solid rgba(255,255,255,.08
   .seats { grid-template-columns: repeat(2, 1fr); }
   .tile.lg { width: 36px; height: 50px; } .tile.lg .n { font-size: 18px; } .tile.lg .s { font-size: 13px; } .tile.lg .h { font-size: 24px; }
 }
+
+/* ------------------------------------------------ accounts */
+.home { justify-content: flex-start; }
+.card.account { max-width: 520px; }
+.card.account h3 { margin: 0; }
+.card.account h4 { margin: 6px 0 0; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+.card.account .row button { flex: 1; justify-content: center; }
+.acct-head { display: flex; justify-content: space-between; align-items: center; }
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.stats div { background: rgba(0,0,0,.2); border-radius: 8px; padding: 8px 4px; text-align: center; display: flex; flex-direction: column; }
+.stats b { font-size: 20px; color: var(--gold); }
+.stats span { font-size: 11px; color: var(--muted); }
+.history { width: 100%; border-collapse: collapse; font-size: 13px; }
+.history td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.07); vertical-align: top; }
+.small { font-size: 11px; }
+.acct { color: #7ee2a8; font-size: 13px; }
+input[readonly] { opacity: .75; cursor: default; }

@@ -5,12 +5,17 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node test/sim.js"
+    "test": "node test/sim.js 10 && node --test test/db.test.js",
+    "dev": "PGLITE_DIR=.data node server.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "pg": "^8.23.1",
     "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3"
   }
 }

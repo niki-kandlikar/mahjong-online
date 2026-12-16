@@ -1,39 +1,65 @@
 # Mahjong 麻將 — online
 
-Four-player Hong Kong–style mahjong you play in the browser. Create a room, share the link, and fill empty seats with bots.
+[![Tests](https://github.com/niki-kandlikar/mahjong-online/actions/workflows/test.yml/badge.svg)](https://github.com/niki-kandlikar/mahjong-online/actions/workflows/test.yml)
 
-## Run it
+Four-player Hong Kong–style mahjong in the browser. Create a room, send the link to three friends, and fill any empty seats with Easy, Medium or Hard bots. Sign in to keep your match history and appear on the leaderboard.
+
+**▶ Play it live: https://mahjong-online-lzd8.onrender.com/**
+(free hosting: if nobody has played for a while, the first load takes up to a minute while the server wakes up)
+
+![Gameplay: a hand from deal to win, with the scoring breakdown](docs/gameplay.gif)
+
+## Features
+
+- **Rooms and invite links.** 5-letter room codes; extra visitors join as spectators. The host can end a match early, start a rematch, or go back to the lobby.
+- **Server-authoritative game.** All rules run on the server; each client is sent only its own hand.
+- **Full Hong Kong rules.** Draw, discard, chow (from the player on your left only), pung, exposed, concealed and added kongs with replacement draws, flowers and seasons, win on a discard or self-draw, dealer rotation and prevailing-wind rounds. Claim priority is win > pung/kong > chow; when two players can win on the same tile, the next in turn order takes it.
+- **Bots at three levels**, set per seat in the lobby:
+  - **Easy** makes random discards about 40% of the time, often skips useful claims, and sometimes misses a win on a discard.
+  - **Medium** discards whatever keeps it fewest tiles from a winning hand (shanten) and claims melds that bring it closer.
+  - **Hard** also counts how many useful tiles are still unseen, chases bigger hands (flushes, dragon and wind pungs), stays concealed early, and throws safe tiles when an opponent looks close to winning.
+  - Measured over bot-only matches: Easy loses about 15 points per match against Medium; Hard beats Medium by about 3 points per match (`test/levels.js`).
+- **Accounts, match history and a leaderboard** stored in PostgreSQL (optional: the game runs without a database).
+- **Disconnect handling.** A dropped player gets a few seconds' grace, then a bot plays their seat until they reconnect from the same browser.
+- Turn timer, claim window and bot speed are room settings. Game log, chat, and a sound cue on your turn.
+
+## Run it locally
 
 ```bash
 npm install
-npm start          # http://localhost:3000
+npm start        # http://localhost:3000, no accounts
+npm run dev      # same, with accounts stored in an embedded Postgres (PGlite) under .data/
+npm test         # bot-simulation invariants + database and API tests
 ```
 
 Anyone on the same Wi-Fi can join at `http://<your-computer's-IP>:3000`.
 
-## Play with friends over the internet
+## Deploy
 
-The server is a single Node process (HTTP + WebSocket on one port, no database), so any Node host works:
+The server is one Node process (HTTP and WebSocket on one port). `render.yaml` deploys it to Render's free plan; any Node host works with `npm install` and `npm start`, and the `PORT` environment variable is respected.
 
-- **Render / Railway / Fly.io**: point it at this folder. Build command `npm install`, start command `npm start`. The `PORT` env var is respected.
-- **Quick tunnel from your laptop**: `npx cloudflared tunnel --url http://localhost:3000` gives you a public https link to send around.
+To turn on accounts, set `DATABASE_URL` to a PostgreSQL connection string. Tables are created on startup. Without it, the game runs normally and the account features are hidden.
 
-Rooms are kept in memory, so restarting the server ends any games in progress.
+Rooms and games in progress live in memory, so a restart or redeploy ends them. Finished matches are already saved in the database.
 
-## Features
+## Architecture
 
-- Rooms with 5-letter codes and invite links. Extra visitors join as spectators.
-- Bots to fill seats, each set to Easy, Medium or Hard in the lobby:
-  - **Easy** makes random discards about 40% of the time, often skips useful claims, and sometimes misses a win on a discard.
-  - **Medium** discards whatever keeps it fewest tiles from a winning hand (shanten) and claims melds that bring it closer.
-  - **Hard** also counts how many useful tiles are still unseen, chases bigger hands (flushes, dragon and wind pungs), stays concealed early, and plays safe tiles when an opponent looks close to winning.
-  - Bot speed is a room setting: Quick (about 1 s per move), Relaxed (1.5 s, default) or Slow (2.5 s).
-- Server-authoritative game: clients only see their own hand.
-- Full turn flow: draw, discard, chow (from the player on your left only), pung, exposed, concealed and added kongs with replacement draws, win on discard or self-draw. Claim priority: win > pung/kong > chow, and when two players can win, the next in turn order takes it.
-- Flowers and seasons are set aside automatically and replaced.
-- Turn timer and claim window. Disconnected players are auto-played and get their seat back on reconnect (same browser).
-- Dealer rotation and prevailing-wind rounds; the match can be East only, East+South, or all four winds.
-- Game log, chat, sound cue on your turn.
+```
+browser (public/app.js)  ──WebSocket──▶  server.js ──▶ Room (room.js) ──▶ rules engine (game.js)
+        │                                    │               │
+        └──── fetch /api/* (accounts) ───────┘               └──▶ db.js ──▶ PostgreSQL
+```
+
+| File | What it does |
+|---|---|
+| `server.js` | Static files, the JSON API (`/api/register`, `/api/login`, `/api/me`, `/api/leaderboard`), WebSocket routing, login rate limiting |
+| `room.js` | One room: seats, the turn-by-turn state machine, claim resolution, timers, bot turns, disconnects, per-player views |
+| `game.js` | Tiles and wall, win detection, fan scoring, shanten, and the Easy/Medium/Hard bot strategies |
+| `db.js` | PostgreSQL schema, password hashing (scrypt), sessions, match and hand recording, stats and leaderboard queries |
+| `public/` | The browser client: plain HTML/CSS/JS, no build step |
+| `test/` | `sim.js` (bot-only matches with invariant checks), `db.test.js` (accounts, recording and API against real Postgres via PGlite), `levels.js` (bot strength comparison) |
+
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) walks through how a turn advances, how claims are resolved, how timers and disconnects work, how the bots decide, and the database design.
 
 ## Rules and scoring
 
@@ -54,12 +80,3 @@ Self-draw: each opponent pays that amount. Win on a discard: the discarder pays 
 The host can set a minimum fan to win (0, 1 or 3).
 
 Not implemented: robbing a kong, and the 14-tile dead wall (play continues until the wall is empty).
-
-## Code
-
-- `server.js`: static file server and WebSocket routing
-- `room.js`: rooms, seats, the game state machine, timers, bot turns, per-player views
-- `game.js`: tiles, wall, win detection, fan scoring, bot heuristics
-- `public/`: the browser client (plain HTML/CSS/JS, no build step)
-- `test/sim.js`: runs bot-only matches and checks invariants (`npm test`)
-- `test/levels.js`: pits bot levels against each other, e.g. `node test/levels.js 100 medium hard`

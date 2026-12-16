@@ -21,6 +21,10 @@ class Room {
     this.log = [];
     this.chat = [];
     this.lastActive = Date.now();
+    this.accounts = new Map(); // token -> signed-in player { id, username }
+    this.db = null; // Store from db.js, or null when no database is configured
+    this.dbQueue = Promise.resolve();
+    this.dbMatch = null;
   }
 
   // ------------------------------------------------------------ connections
@@ -39,10 +43,11 @@ class Room {
     if (this.log.length > 150) this.log = this.log.slice(-100);
   }
 
-  join(ws, token, name) {
+  join(ws, token, name, player) {
     this.lastActive = Date.now();
     this.clients.set(ws, token);
     this.names.set(token, name);
+    if (player) this.accounts.set(token, player);
     if (!this.hostToken) this.hostToken = token;
     const s = this.seatOf(token);
     if (s >= 0) {
@@ -50,6 +55,7 @@ class Room {
       if (!seat.connected) this.addLog(`${name} reconnected`);
       seat.connected = true;
       seat.name = name;
+      if (player) seat.playerId = player.id;
     } else if (this.status === 'lobby') {
       this.sit(token, this.seats.findIndex((x) => !x));
     }
@@ -59,7 +65,8 @@ class Room {
   sit(token, s) {
     if (!(s >= 0 && s <= 3) || this.seats[s] || this.seatOf(token) >= 0) return;
     const name = this.names.get(token) || 'Player';
-    this.seats[s] = { token, name, isBot: false, connected: true, score: 0 };
+    const account = this.accounts.get(token);
+    this.seats[s] = { token, name, isBot: false, connected: true, score: 0, playerId: account ? account.id : null };
     this.addLog(`${name} sat down`);
   }
 
@@ -198,6 +205,12 @@ class Room {
     this.match = { handNo: 0, dealer: Math.floor(Math.random() * 4), roundWind: 0, passes: 0, over: false };
     this.log = [];
     this.addLog(`Match started — ${this.name(this.match.dealer)} is the first dealer (East)`);
+    const rec = (this.dbMatch = { id: null });
+    const seats = this.seats.map((x) => ({ playerId: x.playerId, name: x.name, botLevel: x.isBot ? x.level || 'medium' : null }));
+    const settings = { ...this.settings };
+    this.record(async () => {
+      rec.id = await this.db.startMatch(this.code, settings, seats);
+    });
     this.startHand();
   }
 
@@ -472,6 +485,20 @@ class Room {
     }
     g.result = result;
     g.lastDiscard = null;
+    const rec = this.dbMatch;
+    const hand = {
+      handNo: m.handNo,
+      roundWind: g.roundWind,
+      dealer: g.dealer,
+      outcome: win ? 'win' : 'draw',
+      winner: win ? win.winner : null,
+      discarder: win && !win.selfDraw ? win.from : null,
+      selfDrawn: win ? win.selfDraw : null,
+      fan: win ? result.fan : null,
+      points: win ? result.pay[win.winner] : null,
+      patterns: win ? result.items.map((it) => it.name) : [],
+    };
+    this.record(() => rec && rec.id && this.db.recordHand(rec.id, hand));
 
     // Dealer keeps the deal on a dealer win or a draw; otherwise it rotates.
     if (win && win.winner !== m.dealer) {
@@ -483,9 +510,12 @@ class Room {
     this.bump();
   }
 
-  finishMatch() {
+  finishMatch(endedEarly = false) {
     this.match.over = true;
     this.status = 'finished';
+    const rec = this.dbMatch;
+    const scores = this.seats.map((x) => x.score);
+    this.record(() => rec && rec.id && this.db.finishMatch(rec.id, scores, endedEarly));
     const ranking = [0, 1, 2, 3].sort((a, b) => this.seats[b].score - this.seats[a].score);
     this.addLog(`Match over — ${this.name(ranking[0])} finishes first with ${this.seats[ranking[0]].score}`);
   }
@@ -502,7 +532,7 @@ class Room {
     }
     g.endedBy = byName;
     this.addLog(`${byName} ended the match`);
-    this.finishMatch();
+    this.finishMatch(true);
     this.bump();
   }
 
@@ -521,6 +551,13 @@ class Room {
       return true;
     }
     return false;
+  }
+
+  // Database writes run one at a time, in order, off the game's critical path.
+  // A failed write is logged and never interrupts play.
+  record(fn) {
+    if (!this.db) return;
+    this.dbQueue = this.dbQueue.then(fn).catch((e) => console.error(`[db] room ${this.code}:`, e.message));
   }
 
   // ------------------------------------------------------------ timers & bots
@@ -681,7 +718,7 @@ class Room {
       settings: this.settings,
       isHost: token === this.hostToken,
       mySeat: me,
-      seats: this.seats.map((x) => x && { name: x.name, isBot: x.isBot, level: x.isBot ? x.level || 'medium' : null, connected: x.connected, score: x.score }),
+      seats: this.seats.map((x) => x && { name: x.name, isBot: x.isBot, level: x.isBot ? x.level || 'medium' : null, account: !!x.playerId, connected: x.connected, score: x.score }),
       spectators: [...tokens].filter((t) => this.seatOf(t) < 0).length,
       log: this.log.slice(-60),
       chat: this.chat.slice(-60),

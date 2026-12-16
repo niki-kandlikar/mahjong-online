@@ -46,6 +46,10 @@
   let deadlineAt = null;
   let lastOptType = null;
   let homeError = '';
+  // Accounts (only when the server has a database)
+  let authToken = localStorage.getItem('mj_auth') || '';
+  let me = null; // { player, stats, matches }
+  let accountsOn = false;
   const queue = [];
 
   function send(o) {
@@ -55,7 +59,7 @@
   function connect() {
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
     ws.onopen = () => {
-      if (roomCode && myName) send({ type: 'join', code: roomCode, name: myName, token });
+      if (roomCode && (myName || authToken)) send({ type: 'join', code: roomCode, name: myName, token, auth: authToken });
       while (queue.length) ws.send(JSON.stringify(queue.shift()));
       if (!S) render();
     };
@@ -158,6 +162,8 @@
           <div class="row"><input id="code" maxlength="5" placeholder="ROOM CODE" value="${esc(roomCode)}"><button id="join">Join</button></div>
           <div class="err">${esc(homeError)}</div>
         </div>
+        <div id="account"></div>
+        <div id="leaderboard"></div>
       </div>`;
     const nameEl = document.getElementById('name');
     const codeEl = document.getElementById('code');
@@ -174,7 +180,7 @@
     };
     document.getElementById('create').onclick = () => {
       const n = getName();
-      if (n) send({ type: 'create', name: n, token });
+      if (n) send({ type: 'create', name: n, token, auth: authToken });
     };
     const join = () => {
       const n = getName();
@@ -182,7 +188,7 @@
       if (!n) return;
       if (!c) return codeEl.focus();
       roomCode = c;
-      send({ type: 'join', code: c, name: n, token });
+      send({ type: 'join', code: c, name: n, token, auth: authToken });
     };
     document.getElementById('join').onclick = join;
     // Block-bodied handlers: an on* handler that returns false cancels the key press.
@@ -195,6 +201,128 @@
       else document.getElementById('create').click();
     });
     (myName ? codeEl : nameEl).focus();
+    loadAccount();
+  }
+
+  // ---------------------------------------------------------------- accounts
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: { 'Content-Type': 'application/json', ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
+    });
+    const body = await res.json().catch(() => ({}));
+    return { status: res.status, body };
+  }
+
+  // Fill in the account and leaderboard panels without redrawing the form above them.
+  async function loadAccount() {
+    try {
+      accountsOn = (await api('/api/health')).body.accounts === true;
+    } catch {
+      accountsOn = false;
+    }
+    if (!accountsOn || mode !== 'home') return;
+    me = null;
+    if (authToken) {
+      const r = await api('/api/me');
+      if (r.status === 200) me = r.body;
+      else if (r.status === 401) setAuth('');
+    }
+    const lb = await api('/api/leaderboard');
+    if (mode !== 'home') return;
+    applyNameLock();
+    renderAccount();
+    renderLeaderboard(lb.status === 200 ? lb.body.players : []);
+  }
+
+  function setAuth(t) {
+    authToken = t;
+    if (t) localStorage.setItem('mj_auth', t);
+    else localStorage.removeItem('mj_auth');
+  }
+
+  // Signed-in players always play under their account name.
+  function applyNameLock() {
+    const nameEl = document.getElementById('name');
+    if (!nameEl) return;
+    if (me) {
+      nameEl.value = me.player.username;
+      nameEl.readOnly = true;
+      nameEl.title = 'You are signed in, so you play under your account name.';
+      localStorage.setItem('mj_name', (myName = me.player.username));
+    } else {
+      nameEl.readOnly = false;
+      nameEl.title = '';
+    }
+  }
+
+  const MEDAL = ['', '🥇', '🥈', '🥉', '4th'];
+
+  function renderAccount(error = '') {
+    const box = document.getElementById('account');
+    if (!box) return;
+    if (!me) {
+      box.innerHTML = `<form class="card account" id="authf">
+        <h3>Save your games</h3>
+        <p class="muted">Sign in to keep your match history and appear on the leaderboard. Guests can still play.</p>
+        <input id="au" maxlength="20" placeholder="Username" autocomplete="username">
+        <input id="ap" type="password" maxlength="200" placeholder="Password (8+ characters)" autocomplete="current-password">
+        <div class="row"><button class="primary" data-mode="login">Sign in</button><button data-mode="register">Create account</button></div>
+        <div class="err">${esc(error)}</div>
+      </form>`;
+      let modeBtn = 'login';
+      box.querySelectorAll('button[data-mode]').forEach((b) => b.addEventListener('click', () => (modeBtn = b.dataset.mode)));
+      document.getElementById('authf').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('au').value.trim();
+        const password = document.getElementById('ap').value;
+        const r = await api(modeBtn === 'register' ? '/api/register' : '/api/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+        if (r.status !== 200) return renderAccount(r.body.error || 'Could not sign in.');
+        setAuth(r.body.token);
+        loadAccount();
+      });
+      return;
+    }
+    const st = me.stats;
+    const rows = me.matches
+      .map((m) => {
+        const others = m.players.map((p) => `${esc(p.name)}${p.bot ? ` <span class="level-tag">${p.bot}</span>` : ''} ${p.score}`).join(' · ');
+        return `<tr><td>${MEDAL[m.placement] || ''}</td><td class="${m.score > 0 ? 'pos' : m.score < 0 ? 'neg' : ''}">${m.score > 0 ? '+' : ''}${m.score}</td>
+          <td>${m.hands_played} hands${m.ended_early ? ' (ended early)' : ''}<div class="muted small">${others}</div></td>
+          <td class="muted small">${new Date(m.ended_at).toLocaleDateString()}</td></tr>`;
+      })
+      .join('');
+    box.innerHTML = `<div class="card account">
+      <div class="acct-head"><h3>${esc(me.player.username)}</h3><button class="small ghost" id="signout">Sign out</button></div>
+      <div class="stats">
+        <div><b>${st.matches}</b><span>matches</span></div>
+        <div><b>${st.wins}</b><span>1st places</span></div>
+        <div><b>${st.hands_won}</b><span>hands won</span></div>
+        <div><b>${st.best_fan}</b><span>best fan</span></div>
+        <div><b>${st.avg_points}</b><span>avg points</span></div>
+      </div>
+      <h4>Recent matches</h4>
+      ${rows ? `<table class="history">${rows}</table>` : '<p class="muted">Finish a match to see it here.</p>'}
+    </div>`;
+    document.getElementById('signout').addEventListener('click', async () => {
+      await api('/api/logout', { method: 'POST' });
+      setAuth('');
+      me = null;
+      loadAccount();
+    });
+  }
+
+  function renderLeaderboard(players) {
+    const box = document.getElementById('leaderboard');
+    if (!box) return;
+    box.innerHTML = `<div class="card account">
+      <h3>Leaderboard</h3>
+      ${players.length
+        ? `<table class="history"><tr class="muted small"><td></td><td>Player</td><td>1st</td><td>Matches</td><td>Points</td></tr>${players
+            .map((p, i) => `<tr><td>${i + 1}</td><td>${esc(p.username)}</td><td>${p.wins}</td><td>${p.matches}</td><td>${p.total_points}</td></tr>`)
+            .join('')}</table>`
+        : '<p class="muted">No finished matches by signed-in players yet.</p>'}
+    </div>`;
   }
 
   let main;
@@ -264,7 +392,7 @@
       if (x) {
         return `<div class="seat-card">
           <div class="seat-n">Seat ${i + 1}</div>
-          <div class="seat-name">${x.isBot ? '🤖 ' : ''}${esc(x.name)}${i === S.mySeat ? ' <span class="you">you</span>' : ''}</div>
+          <div class="seat-name">${x.isBot ? '🤖 ' : ''}${esc(x.name)}${x.account ? ' <span class="acct" title="Signed in: this match is saved to their history">✓</span>' : ''}${i === S.mySeat ? ' <span class="you">you</span>' : ''}</div>
           ${!x.connected ? '<div class="off">offline</div>' : ''}
           ${x.isBot ? botLevelHTML(x, i, host) : ''}
           ${host && i !== S.mySeat ? `<button class="small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ''}
